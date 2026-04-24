@@ -1,0 +1,253 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Codeword Detection</title>
+
+<style>
+ body{
+    font-family:Segoe UI, sans-serif;
+    background:#111;
+    color:#fff;
+    margin:0;
+    padding:20px;
+ }
+
+ .card{
+    background:#0f0f0f;
+    padding:22px;
+    border-radius:16px;
+    height:100%;
+    text-align:center;
+    box-shadow:0 0 25px rgba(0,234,255,0.10);
+ }
+
+ h2{
+    color:#00eaff;
+    margin:0 0 15px 0;
+ }
+
+/* DETECTION BAR (same style as stress) */
+ #bar-container{
+    width:100%;
+    height:36px;
+    background:#333;
+    border-radius:10px;
+    overflow:hidden;
+    margin:12px 0 10px 0;
+ }
+
+ #bar{
+    height:100%;
+    width:0%;
+    background:limegreen;
+    transition: width .4s ease, background .4s ease;
+ }
+
+ #label{
+    font-size:1.2rem;
+    margin-top:10px;
+    font-weight:700;
+ }
+
+ button:hover {
+    background:#00c7d9;
+    transform:scale(1.03);
+    transition:0.25s ease;
+}
+
+/* Red STOP alarm hover */
+#stopBtn:hover {
+    background:#ff1a1a;
+    transform:scale(1.05);
+}
+
+/* Buttons */
+ .row{
+    display:flex;
+    justify-content:center;
+    gap:10px;
+    margin-top:15px;
+ }
+
+ button{
+    padding:10px 14px;
+    border-radius:8px;
+    border:none;
+    background:#00eaff;
+    color:#000;
+    font-weight:bold;
+    cursor:pointer;
+ }
+
+ #stopBtn{
+    background:#ff4d4f;
+    color:#fff;
+    display:none;
+ }
+
+/* Status area */
+ #status{ margin-top:12px; color:#aaa; }
+ #trans{ margin-top:8px; color:#ddd; font-weight:600; }
+</style>
+</head>
+
+<body>
+
+<div class="card">
+
+    <h2>🔐 Codeword Detection</h2>
+    <div>Current codeword: <b id="cwDisplay">Set via /setup</b></div>
+
+    <!-- Detection bar -->
+    <div id="bar-container">
+        <div id="bar"></div>
+    </div>
+    <div id="label">Not started</div>
+
+    <div class="row">
+        <button id="connectBtn">Connect</button>
+        <button id="stopBtn">STOP ALARM</button>
+    </div>
+
+    <div id="status">Status: Disconnected ❌</div>
+    <div id="trans">Detected Text: —</div>
+
+</div>
+
+<script>
+const WS_HOST = (location.protocol === "https:" ? "wss" : "ws") + "://" + location.hostname + ":8000/ws_codeword";
+
+let socket = null;
+let alarmPlaying = false;
+let alarmInterval = null;
+let audioCtx = null;
+
+const connectBtn = document.getElementById("connectBtn");
+const stopBtn    = document.getElementById("stopBtn");
+const cwDisplay  = document.getElementById("cwDisplay");
+const statusEl   = document.getElementById("status");
+const transEl    = document.getElementById("trans");
+
+const bar        = document.getElementById("bar");
+const labelTxt   = document.getElementById("label");
+
+function fetchCodeword(){
+    cwDisplay.innerText = "Set via /setup";
+}
+fetchCodeword();
+
+/* Alarm */
+function playAlarm() {
+    if (alarmPlaying) return;
+    alarmPlaying = true;
+
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+    let volume = audioCtx.createGain();
+    volume.gain.value = 0.4;   // MUCH LOUDER
+    volume.connect(audioCtx.destination);
+
+    alarmInterval = setInterval(() => {
+        // Oscillator 1 (low tone)
+        const o1 = audioCtx.createOscillator();
+        o1.frequency.value = 600;
+
+        // Oscillator 2 (high tone)
+        const o2 = audioCtx.createOscillator();
+        o2.frequency.value = 1200;
+
+        // Add slight distortion (makes it louder)
+        const distort = audioCtx.createWaveShaper();
+        distort.curve = new Float32Array([0, 1]);
+        distort.oversample = '4x';
+
+        o1.connect(distort);
+        o2.connect(distort);
+        distort.connect(volume);
+
+        o1.start();
+        o2.start();
+
+        setTimeout(() => {
+            o1.stop();
+            o2.stop();
+        }, 8000);
+
+    }, 350);
+
+    stopBtn.style.display = "inline-block";
+}
+
+
+function stopAlarm(){
+    if(alarmInterval) clearInterval(alarmInterval);
+    alarmInterval = null;
+
+    if(audioCtx){
+        try{ audioCtx.close(); }catch(e){}
+        audioCtx = null;
+    }
+
+    alarmPlaying = false;
+    stopBtn.style.display = "none";
+
+    bar.style.width = "0%";
+    bar.style.background = "limegreen";
+    labelTxt.innerText = "Listening…";
+}
+
+/* WebSocket */
+connectBtn.onclick = () => {
+    if(!socket || socket.readyState === WebSocket.CLOSED){
+        connect();
+    } else { socket.close(); }
+};
+
+stopBtn.onclick = stopAlarm;
+
+function connect(){
+    socket = new WebSocket(WS_HOST);
+    statusEl.innerText = "Status: Connecting...";
+
+    socket.onopen = () => {
+        statusEl.innerText = "Status: Connected";
+        connectBtn.innerText = "Disconnect";
+        labelTxt.innerText = "Listening…";
+    };
+
+    socket.onerror = () => statusEl.innerText = "Status: Error";
+
+    socket.onclose = () => {
+        statusEl.innerText = "Status: Disconnected";
+        connectBtn.innerText = "Connect";
+        labelTxt.innerText = "Not started";
+        stopAlarm();
+    };
+
+    socket.onmessage = (evt) => {
+        try {
+            const d = JSON.parse(evt.data);
+
+            if(d.type === "transcript"){
+                transEl.innerText = "Detected Text: " + (d.text || "—");
+            }
+
+            if(d.type === "codeword_detected"){
+                transEl.innerText = "Detected Text: " + d.detected_text;
+
+                bar.style.width = "100%";
+                bar.style.background = "red";
+                labelTxt.innerText = "🚨 CODEWORD DETECTED";
+
+                playAlarm();
+            }
+
+        } catch(e){ console.warn("Parse error", e); }
+    };
+}
+</script>
+
+</body>
+</html>

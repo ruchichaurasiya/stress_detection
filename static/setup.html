@@ -1,0 +1,46 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Set Codeword</title>
+  <style>
+    body{font-family:Segoe UI, sans-serif;background:#0f0f0f;color:#fff;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}
+    .card{background:#111;padding:18px;border-radius:10px;width:360px;text-align:center}
+    input{width:100%;padding:10px;margin-top:12px;border-radius:8px;border:1px solid #333;background:#0b0b0b;color:#fff}
+    button{margin-top:12px;padding:10px 16px;border-radius:8px;border:none;background:#00eaff;color:#000;font-weight:700}
+    small{color:#aaa}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>🔐 Set your codeword</h2>
+    <p><small>Enter a secret word (e.g. "sunflower"). When the system hears this word, it will trigger an alarm.</small></p>
+    <input id="cw" placeholder="enter your codeword (single word recommended)">
+    <button onclick="save()">Save codeword</button>
+    <p id="msg"></p>
+    <p style="margin-top:10px"><small>After saving, close this window and open the Dashboard link.</small></p>
+  </div>
+
+<script>
+async function save(){
+  const cw = document.getElementById('cw').value.trim().toLowerCase();
+  if(!cw){ document.getElementById('msg').innerText = 'Enter something'; return; }
+  try{
+    const res = await fetch('/set_codeword', {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({codeword:cw})
+    });
+    const j = await res.json();
+    if(j.ok){
+      document.getElementById('msg').innerText = 'Saved ✅ - Close this tab and open /static/dashboard.html';
+    } else {
+      document.getElementById('msg').innerText = 'Failed: ' + (j.msg || JSON.stringify(j));
+    }
+  }catch(e){
+    document.getElementById('msg').innerText = 'Error: ' + e.message;
+  }
+}
+</script>
+</body>
+</html>

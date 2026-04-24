@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>📍 Live Location Tracker with Fallback</title>
+<style>
+body { font-family: "Segoe UI", sans-serif; background: #0f0f0f; color: #fff; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; }
+.container { background: #1a1a1a; padding: 10px; border-radius: 12px; box-shadow: 0 0 15px rgba(0, 234, 255, 0.2); width: 380px; text-align: center; }
+h1 { color: #00eaff; margin-bottom: 10px; }
+#location { font-size: 1rem; line-height: 1.5; color: #ddd; margin-top: 15px; }
+#map { width: 100%; height: 300px; border-radius: 10px; margin-top: 10px; border: none; }
+button { margin-top: 20px; background: #00eaff; color: black; border: none; border-radius: 6px; padding: 10px 20px; cursor: pointer; }
+button:hover { background: #00bcd4; }
+</style>
+</head>
+
+<body>
+
+<div class="container">
+  <h1>📍 Live Location Tracker</h1>
+
+  <div id="location">
+    <b>Latitude:</b> <span id="lat">--</span><br>
+    <b>Longitude:</b> <span id="lon">--</span><br>
+    <b>Address:</b> <span id="address">Waiting...</span>
+  </div>
+
+  <iframe id="map" loading="lazy"></iframe>
+
+  <button onclick="startTracking()">Start Tracking</button>
+</div>
+
+<script>
+async function startTracking() {
+  const addressEl = document.getElementById("address");
+
+  // INITIAL CHECK FOR GPS
+  if (navigator.geolocation) {
+    navigator.geolocation.getCurrentPosition(
+      (pos) => watchGPS(),
+      async () => {
+        addressEl.innerText = "GPS failed. Using IP location...";
+        await fallbackIP();
+      },
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
+  } else {
+    addressEl.innerText = "GPS not available. Using IP location...";
+    await fallbackIP();
+  }
+
+  // 🔵 GPS CONTINUOUS TRACKING
+  function watchGPS() {
+    navigator.geolocation.watchPosition(
+      async (pos) => {
+        const lat = pos.coords.latitude.toFixed(5);
+        const lon = pos.coords.longitude.toFixed(5);
+
+        updateUI(lat, lon);
+
+        // Send location to server
+        sendToBackend(lat, lon);
+
+        // Reverse Geocoding
+        try {
+          const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}`);
+          const data = await res.json();
+          addressEl.innerText = data.display_name || "Unknown location";
+        } catch {
+          addressEl.innerText = "Address unavailable";
+        }
+      },
+      async () => {
+        addressEl.innerText = "GPS lost. Switching to IP...";
+        await fallbackIP();
+      },
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
+  }
+
+  // 🔵 IP FALLBACK
+  async function fallbackIP() {
+    try {
+      const res = await fetch("https://ipapi.co/json/");
+      const data = await res.json();
+      const lat = data.latitude.toFixed(5);
+      const lon = data.longitude.toFixed(5);
+
+      updateUI(lat, lon);
+      sendToBackend(lat, lon);
+
+      addressEl.innerText = `${data.city}, ${data.region}, ${data.country_name}`;
+    } catch {
+      addressEl.innerText = "IP location failed.";
+    }
+  }
+
+  // 🔵 UPDATE UI + MAP
+  function updateUI(lat, lon) {
+    document.getElementById("lat").innerText = lat;
+    document.getElementById("lon").innerText = lon;
+    document.getElementById("map").src = `https://www.google.com/maps?q=${lat},${lon}&z=15&output=embed`;
+  }
+
+  // 🔵 SEND TO BACKEND
+  async function sendToBackend(lat, lon) {
+    try {
+      await fetch("/update_location", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lat, lon })
+      });
+    } catch (err) {
+      console.warn("Failed to send location → backend offline", err);
+    }
+  }
+}
+</script>
+
+</body>
+</html>

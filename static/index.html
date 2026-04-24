@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>🎧 Real-Time Stress Detection</title>
+<style>
+body { font-family: "Segoe UI", sans-serif; background: #0f0f0f; color:#fff; height:100vh; margin:0; display:flex; justify-content:center; align-items:center; }
+.container { width:90%; max-width:900px; display:flex; gap:12px; }
+.panel { flex:1; background:#1a1a1a; border-radius:12px; padding:18px; text-align:center; box-shadow:0 0 15px rgba(0,234,255,0.08); }
+h1 { color:#00eaff; font-size:1.4rem; margin-bottom:8px; }
+#bar-container { width:100%; height:40px; background:#333; border-radius:10px; overflow:hidden; margin-top:12px; }
+#bar { height:100%; width:0%; background:limegreen; transition:width .4s ease, background .4s ease; }
+#label { font-size:1.2rem; font-weight:600; margin-top:10px; }
+#status { margin-top:8px; color:#aaa; }
+button { margin-top:18px; background:#00eaff; color:black; border:none; padding:10px 18px; border-radius:8px; cursor:pointer; }
+button:hover { background:#00bcd4; }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="panel">
+    <h1>🎧 Real-Time Stress Detection</h1>
+    <div id="bar-container"><div id="bar"></div></div>
+    <div id="label">Not started</div>
+    <div id="status">Disconnected ❌</div>
+    <button id="startBtn">Start Detection</button>
+  </div>
+</div>
+
+<script>
+const WS_HOST = (location.protocol === "https:" ? "wss" : "ws") + "://" + location.hostname + ":8000/ws";
+let socket = null;
+let connected = false;
+
+const startBtn = document.getElementById("startBtn");
+const statusEl = document.getElementById("status");
+const labelEl = document.getElementById("label");
+const barEl = document.getElementById("bar");
+
+function updateUIFromScore(score) {
+  const percent = Math.round(score * 100);
+  let text = "";
+  let color = "limegreen";
+  if (percent >= 90) {
+    text = `😱 EMERGENCY (${percent}%)`;
+    color = "crimson";
+  } else if (percent >= 75) {
+    text = `😰 STRESSED (${percent}%)`;
+    color = "orange";
+  } else {
+    text = `😌 CALM (${percent}%)`;
+    color = "limegreen";
+  }
+  labelEl.innerText = text;
+  barEl.style.width = percent + "%";
+  barEl.style.background = color;
+  statusEl.innerText = `Live confidence: ${score.toFixed(2)}`;
+}
+
+// forward alerts to parent dashboard
+function forwardToParent(obj) {
+  try {
+    window.parent.postMessage(obj, "*");
+  } catch (e) {
+    console.warn("postMessage failed", e);
+  }
+}
+
+function connectWebSocket() {
+  statusEl.innerText = "Connecting...";
+  // Try to connect to ws at same host:port 8000
+  try {
+    socket = new WebSocket(WS_HOST);
+  } catch (e) {
+    statusEl.innerText = "WS init failed";
+    console.error(e);
+    return;
+  }
+
+  socket.onopen = () => {
+    connected = true;
+    statusEl.innerText = "Connected ✅";
+    forwardToParent({ type: "child_status", status: "connected" });
+  };
+
+  socket.onmessage = (evt) => {
+    try {
+      const data = JSON.parse(evt.data);
+      if (data.type === "update") {
+        updateUIFromScore(data.score);
+      } else if (data.type === "alert") {
+        // immediate alert — forward to parent
+        forwardToParent({ type: "alert", payload: data });
+        // also update UI with score
+        updateUIFromScore(data.score);
+      }
+    } catch (err) {
+      console.warn("Invalid ws message", err);
+    }
+  };
+
+  socket.onclose = (e) => {
+    connected = false;
+    statusEl.innerText = "Disconnected ❌";
+    // notify parent so dashboard can display alert UI
+    forwardToParent({ type: "child_status", status: "disconnected", reason: "ws_closed" });
+  };
+
+  socket.onerror = (err) => {
+    console.warn("WS error", err);
+    forwardToParent({ type: "child_status", status: "error", reason: err.toString() });
+    statusEl.innerText = "Error ❌";
+  };
+}
+
+startBtn.addEventListener("click", () => {
+  if (!socket || socket.readyState === WebSocket.CLOSED) {
+    connectWebSocket();
+  }
+});
+</script>
+</body>
+</html>
